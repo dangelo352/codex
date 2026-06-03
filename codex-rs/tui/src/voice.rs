@@ -11,6 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU16;
 use std::sync::atomic::Ordering;
 use tracing::error;
+use tracing::warn;
 
 const MODEL_AUDIO_SAMPLE_RATE: u32 = 24_000;
 const MODEL_AUDIO_CHANNELS: u16 = 1;
@@ -23,18 +24,13 @@ pub struct VoiceCapture {
 
 impl VoiceCapture {
     pub fn start_realtime(config: &Config, tx: AppEventSender) -> Result<Self, String> {
-        let (device, config) = select_realtime_input_device_and_config(config)?;
-
-        let sample_rate = config.sample_rate().0;
-        let channels = config.channels();
         let stopped = Arc::new(AtomicBool::new(false));
         let last_peak = Arc::new(AtomicU16::new(0));
 
-        let stream = build_realtime_input_stream(
+        let (device, preferred_config) = select_realtime_input_device_and_config(config)?;
+        let stream = build_realtime_input_stream_with_fallback(
             &device,
-            &config,
-            sample_rate,
-            channels,
+            &preferred_config,
             tx,
             last_peak.clone(),
         )?;
@@ -134,6 +130,55 @@ fn select_realtime_input_device_and_config(
     crate::audio_device::select_configured_input_device_and_config(config)
 }
 
+fn build_realtime_input_stream_with_fallback(
+    device: &cpal::Device,
+    preferred_config: &cpal::SupportedStreamConfig,
+    tx: AppEventSender,
+    last_peak: Arc<AtomicU16>,
+) -> Result<cpal::Stream, String> {
+    let preferred_sample_rate = preferred_config.sample_rate().0;
+    let preferred_channels = preferred_config.channels();
+    match build_realtime_input_stream(
+        device,
+        preferred_config,
+        preferred_sample_rate,
+        preferred_channels,
+        tx.clone(),
+        last_peak.clone(),
+    ) {
+        Ok(stream) => Ok(stream),
+        Err(preferred_err) => {
+            let fallback_config = crate::audio_device::default_input_config_for_device(device)?;
+            if same_stream_config(preferred_config, &fallback_config) {
+                return Err(preferred_err);
+            }
+
+            warn!(
+                "preferred realtime input config failed; retrying default input config on same device: preferred={} fallback={} error={}",
+                describe_stream_config(preferred_config),
+                describe_stream_config(&fallback_config),
+                preferred_err
+            );
+
+            let fallback_sample_rate = fallback_config.sample_rate().0;
+            let fallback_channels = fallback_config.channels();
+            build_realtime_input_stream(
+                device,
+                &fallback_config,
+                fallback_sample_rate,
+                fallback_channels,
+                tx,
+                last_peak,
+            )
+            .map_err(|fallback_err| {
+                format!(
+                    "{preferred_err}; fallback default input config also failed: {fallback_err}"
+                )
+            })
+        }
+    }
+}
+
 fn build_realtime_input_stream(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
@@ -183,6 +228,24 @@ fn build_realtime_input_stream(
             .map_err(|e| format!("failed to build input stream: {e}")),
         _ => Err("unsupported input sample format".to_string()),
     }
+}
+
+fn same_stream_config(
+    left: &cpal::SupportedStreamConfig,
+    right: &cpal::SupportedStreamConfig,
+) -> bool {
+    left.channels() == right.channels()
+        && left.sample_rate() == right.sample_rate()
+        && left.sample_format() == right.sample_format()
+}
+
+fn describe_stream_config(config: &cpal::SupportedStreamConfig) -> String {
+    format!(
+        "{}ch @ {}Hz {:?}",
+        config.channels(),
+        config.sample_rate().0,
+        config.sample_format()
+    )
 }
 
 fn send_realtime_audio_chunk(

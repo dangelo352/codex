@@ -36,6 +36,12 @@ pub(crate) fn select_configured_output_device_and_config(
     select_device_and_config(RealtimeAudioDeviceKind::Speaker, config)
 }
 
+pub(crate) fn default_input_config_for_device(
+    device: &cpal::Device,
+) -> Result<cpal::SupportedStreamConfig, String> {
+    default_config(device, RealtimeAudioDeviceKind::Microphone)
+}
+
 pub(crate) fn preferred_input_config(
     device: &cpal::Device,
 ) -> Result<cpal::SupportedStreamConfig, String> {
