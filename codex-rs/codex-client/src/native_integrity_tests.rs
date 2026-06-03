@@ -9,6 +9,7 @@ const STATE_N_PLUS_ONE: &str = "ois1.d.e.f";
 fn maps_app_server_client_names_to_bounded_surfaces() {
     assert_eq!(
         [
+            "codex_cli",
             "codex-tui",
             "codex_exec",
             "codex_vscode",
@@ -19,6 +20,7 @@ fn maps_app_server_client_names_to_bounded_surfaces() {
         ]
         .map(NativeIntegritySurface::from_app_server_client_name),
         [
+            NativeIntegritySurface::CodexCli,
             NativeIntegritySurface::CodexTui,
             NativeIntegritySurface::CodexExec,
             NativeIntegritySurface::CodexVscode,
@@ -27,6 +29,10 @@ fn maps_app_server_client_names_to_bounded_surfaces() {
             NativeIntegritySurface::CodexRemoteControl,
             NativeIntegritySurface::CodexCli,
         ]
+    );
+    assert_eq!(
+        NativeIntegritySurface::try_from_app_server_client_name("third_party_client"),
+        None
     );
 }
 
